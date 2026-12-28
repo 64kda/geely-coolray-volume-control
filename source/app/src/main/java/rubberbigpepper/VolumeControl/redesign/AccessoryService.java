@@ -37,7 +37,7 @@ public final class AccessoryService extends AccessibilityService {
     private final SharedPreferences.OnSharedPreferenceChangeListener changes=new SharedPreferences.OnSharedPreferenceChangeListener(){
         public void onSharedPreferenceChanged(SharedPreferences p,String key){
             if(BT.equals(key)||AUTO.equals(key))reconnect.start();
-            if(DEVICE.equals(key))learn=-1;
+            if(DEVICE.equals(key)){learn=-1;lastKey=-1;lastMedia=1;}
         }
     };
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
@@ -48,6 +48,7 @@ public final class AccessoryService extends AccessibilityService {
                 if(i.getIntExtra(BluetoothAdapter.EXTRA_STATE,-1)==BluetoothAdapter.STATE_ON)reconnect.start();
                 else reconnect.stop("Bluetooth выключен");
             }else if("android.bluetooth.input.profile.action.CONNECTION_STATE_CHANGED".equals(a)){
+                if(!prefs.getBoolean(AUTO,false))return;
                 BluetoothDevice d=i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if(d!=null&&d.getAddress().equals(prefs.getString(BT,""))){
                     int state=i.getIntExtra(BluetoothProfile.EXTRA_STATE,-1);
@@ -83,13 +84,13 @@ public final class AccessoryService extends AccessibilityService {
         reconnect.stop("Служба остановлена");
     }
     @Override protected boolean onKeyEvent(KeyEvent e){
-        if(prefs==null)return false;
+        if(prefs==null||active!=this)return false;
         String token=e.getDeviceId()+":"+e.getKeyCode()+":"+e.getDownTime();
         if(e.getAction()==KeyEvent.ACTION_UP)return consumed.remove(token)!=null;
         if(e.getAction()!=KeyEvent.ACTION_DOWN)return false;
         Integer prior=consumed.get(token);
         if(prior!=null){
-            if(prior==0||prior==1)perform(prior);
+            if(e.getRepeatCount()>0&&(prior==0||prior==1))perform(prior);
             return true;
         }
         if(e.getRepeatCount()!=0)return false;
@@ -152,6 +153,7 @@ public final class AccessoryService extends AccessibilityService {
                 if(target()==null){status="Сначала выберите сопряжённую крутилку";return;}
                 running=true;attempts=0;status="Ожидание HID-профиля";
                 final int current=++generation;
+                handler.postDelayed(tick,4000);
                 boolean requested=adapter.getProfileProxy(AccessoryService.this,new BluetoothProfile.ServiceListener(){
                     public void onServiceConnected(int profile,BluetoothProfile p){
                         if(profile!=HID_HOST||!running||generation!=current){close(p);return;}
@@ -162,7 +164,6 @@ public final class AccessoryService extends AccessibilityService {
                     }
                 },HID_HOST);
                 if(!requested){stop("Прошивка не предоставила HID-профиль");return;}
-                handler.postDelayed(tick,4000);
             }catch(RuntimeException e){stop("HID-профиль недоступен");}
         }
         BluetoothDevice target(){
@@ -235,8 +236,8 @@ public final class AccessoryService extends AccessibilityService {
                         if(active==null||p.getString(DEVICE,"").length()==0){toast(a,"Выберите HID и включите службу");return;}
                         active.learn=which-5;active.learnUntil=SystemClock.uptimeMillis()+15000;
                         toast(a,"Поверните или нажмите крутилку в течение 15 секунд");
-                    }else if(which==8){SharedPreferences.Editor ed=p.edit();for(String key:KEYS)ed.remove(key);ed.apply();}
-                    else if(which==9){p.edit().remove(DEVICE).remove(BT).putBoolean(AUTO,false).apply();}
+                    }else if(which==8){if(active!=null)active.learn=-1;SharedPreferences.Editor ed=p.edit();for(String key:KEYS)ed.remove(key);ed.apply();}
+                    else if(which==9){if(active!=null)active.learn=-1;SharedPreferences.Editor ed=p.edit().remove(DEVICE).remove(BT).putBoolean(AUTO,false);for(String key:KEYS)ed.remove(key);ed.apply();}
                 }
             }).setNegativeButton("Закрыть",null).show();
     }
@@ -249,7 +250,13 @@ public final class AccessoryService extends AccessibilityService {
         if(devices.isEmpty()){toast(a,"Android не обнаружил устройство ввода");return;}
         new AlertDialog.Builder(a).setTitle("Выберите только внешнюю крутилку")
             .setItems(names.toArray(new String[names.size()]),new DialogInterface.OnClickListener(){
-                public void onClick(DialogInterface d,int n){p.edit().putString(DEVICE,devices.get(n).getDescriptor()).apply();show(a,p);}
+                public void onClick(DialogInterface d,int n){
+                    String descriptor=devices.get(n).getDescriptor();
+                    SharedPreferences.Editor ed=p.edit().putString(DEVICE,descriptor);
+                    if(!descriptor.equals(p.getString(DEVICE,"")))for(String key:KEYS)ed.remove(key);
+                    if(active!=null)active.learn=-1;
+                    ed.apply();show(a,p);
+                }
             }).setNegativeButton("Отмена",null).show();
     }
     private static void selectBluetooth(final Activity a,final SharedPreferences p){
@@ -265,5 +272,6 @@ public final class AccessoryService extends AccessibilityService {
             }).setNegativeButton("Отмена",null).show();
     }
     private static void launch(Activity a,String action){try{a.startActivity(new Intent(action));}catch(RuntimeException e){toast(a,"Настройки недоступны на этой прошивке");}}
-    private static void toast(Activity a,String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
+    private static void toast(Context a,String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
 }
+
