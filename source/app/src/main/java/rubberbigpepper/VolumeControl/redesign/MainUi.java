@@ -162,6 +162,7 @@ public final class MainUi {
         CheckBox boot=(CheckBox)all[19];
         boot.setText("Автозапуск с магнитолой");
         iconControls();
+        AccessoryService.addSettings(a,pages[4]);
         add(4,rows.get(19));
         pages[4].addView(label("Включает регулятор после полной загрузки Android. После установки откройте приложение один раз. Если магнитола управляет автозапуском отдельно, разрешите его также в её настройках. Выход из сна зависит от прошивки магнитолы.",17,MUTED));
         add(4,rows.get(16));
